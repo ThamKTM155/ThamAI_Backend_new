@@ -24,6 +24,10 @@ MEMORY_URL = "http://127.0.0.1:5005/memory"
 app = Flask(__name__)
 CORS(app)
 
+@app.route("/favicon.ico")
+def favicon():
+    return app.send_static_file("favicon.ico")
+
 logger.info("THAMAI SERVER STARTED")
 
 # =========================
