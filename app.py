@@ -2,6 +2,17 @@ from flask import Flask, request, jsonify
 from flask_cors import CORS
 import requests
 
+from utils.governance import load_governance_policy
+from utils.internal_auth import (
+    InternalAuthConfigurationError,
+    verify_internal_authorization,
+)
+
+from utils.memory_segments_client import (
+    fetch_memory_segments,
+    MemorySegmentsClientError,
+)
+
 from utils.logger import logger
 from config.settings import OPENROUTER_API_KEY
 
@@ -23,7 +34,9 @@ MEMORY_URL = "http://127.0.0.1:5005/memory"
 
 app = Flask(__name__)
 CORS(app)
-
+@app.route("/favicon.ico")
+def favicon():
+    return app.send_static_file("favicon.ico")
 logger.info("THAMAI SERVER STARTED")
 
 # =========================
@@ -68,7 +81,7 @@ def memory_test():
         r = requests.get(
             MEMORY_URL,
             params={"q": "vợ"},
-            timeout=5
+            timeout=15
         )
 
         return r.json()
@@ -88,57 +101,43 @@ def chat():
 
     try:
 
+        # ===== BUILD-THAMAI-GOV-001.4B =====
+        governance = load_governance_policy()
+
+        if governance.get("status") != "READY":
+
+            logger.error(
+                "THAMAI-GOV-001 BLOCK: %s",
+                governance.get("reason", "Unknown governance error")
+            )
+
+            return jsonify({
+                "reply": "ThamAI tạm dừng xử lý vì không xác minh được quy chế hoạt động.",
+                "error_code": "GOVERNANCE_BLOCK"
+            }), 503
+
+        governance_policy = governance["policy"]
+
+        # ===== END BUILD-THAMAI-GOV-001.4B =====
+
         # Lấy dữ liệu frontend gửi lên
         data = request.get_json(silent=True) or {}
 
-        message = data.get("message", "").strip()
-        # ===== BUILD-40A-05 : Identity API =====
-
-        try:
-
-            identity = requests.get(
-
-                "http://127.0.0.1:5005/identity",
-
-                params={
-
-                    "q": message
-
-                },
-
-                timeout=3
-
-            )
-
-            identity_reply = identity.json().get(
-
-                "answer",
-
-                ""
-
-            )
-
-            if identity_reply:
-
-                return jsonify({
-
-                    "reply": identity_reply
-
-                })
-
-        except Exception:
-
-            pass
-
-        # ===== Hết BUILD-40A-05 =====
-        # ===== BUILD-40A =====
-        identity_reply = answer_identity(message)
-
-        if identity_reply is not None:
-
+        raw_message = data.get("message", "")
+        if not isinstance(raw_message, str) or not raw_message.strip():
             return jsonify({
-                "reply": identity_reply
-            })
+                "reply": "Anh chưa nhập nội dung."
+            }), 400
+
+        message = raw_message.strip()
+        # ===== BUILD-40A =====
+        #identity_reply = answer_identity(message)
+
+        #if identity_reply is not None:
+
+        #    return jsonify({
+        #        "reply": identity_reply
+        #})
 
         # ===== Hết BUILD-40A =====
         # ===== BUILD-39D =====
@@ -165,53 +164,97 @@ def chat():
 
         # ===== Hết BUILD-39A =====
 
-        # Nếu message rỗng
-        if not message:
-
-            return jsonify({
-                "reply": "Anh chưa nhập nội dung."
-            })
-
-        # ===== BUILD-38A-03 =====
+        # ===== BUILD-SEG-005: MEMORYAI SEGMENT INTEGRATION =====
+        # MemoryAI content is kept inside the local ThamAI stack.
+        # Never place Segment content in the OpenRouter request payload.
+        memory_envelope = None
+        candidate_segments = []
 
         try:
-            mem = requests.get(
-                MEMORY_URL,
-                params={"q": message},
-                timeout=5
+            memory_envelope = fetch_memory_segments(
+                message,
+                timeout=15,
             )
+        except MemorySegmentsClientError as exc:
+            logger.warning(
+                "BUILD-SEG-005 MemoryAI client unavailable: %s",
+                exc.code,
+            )
+        except Exception:
+            # Fail closed for memory content; do not log question or payload.
+            logger.error("BUILD-SEG-005 unexpected MemoryAI client failure")
 
-            memory_context = mem.json().get("answer", "")
+        if isinstance(memory_envelope, dict):
+            raw_segments = memory_envelope.get("segments", [])
+            if isinstance(raw_segments, list):
+                candidate_segments = [
+                    segment for segment in raw_segments
+                    if isinstance(segment, dict)
+                ]
 
-        except Exception as e:
-            memory_context = ""
-        
-        # ===== Hết BUILD-38A-03 =====
-        ## Đoạn từ dòng 108 đến 115 là đoạn giới hạn ký tự có thể mất tiền phí #### 1200 ký tự #####
-
-        # ===== BUILD-38A-04 =====
-        MAX_MEMORY = 1200
-
-        if len(memory_context) > MAX_MEMORY:
-            memory_context = memory_context[:MAX_MEMORY]
-
-        # ===== Hết BUILD-38A-04 =====
-        # ===== BUILD-39B =====
-
-        memory_reply = memory_first(
-            message,
-            memory_context
-        )
-
-        if memory_reply is not None:
-
-            memory_reply = format_memory_reply(memory_reply)
-
+        # D4 is credential material: never display or forward any part of a
+        # mixed envelope containing D4, even if other segments look harmless.
+        if any(
+            segment.get("declared_data_class") == "D4"
+            for segment in candidate_segments
+        ):
+            logger.warning("BUILD-SEG-005 blocked D4 MemoryAI envelope")
             return jsonify({
-                "reply": memory_reply
+                "reply": "MemoryAI phát hiện dữ liệu thuộc nhóm thông tin xác thực; nội dung này không được hiển thị trong cuộc trò chuyện."
             })
 
-        # ===== Hết BUILD-39B =====
+        memory_segments = [
+            segment
+            for segment in candidate_segments
+            if segment.get("kind") != "user_input"
+            and isinstance(segment.get("content"), str)
+            and segment.get("content").strip()
+        ]
+
+        if memory_segments:
+            formatted_memory_parts = [
+                format_memory_reply(segment["content"]).strip()
+                for segment in memory_segments
+            ]
+            memory_reply = "\n\n".join(
+                part for part in formatted_memory_parts if part
+            )
+
+            if memory_reply.strip():
+                logger.info(
+                    "BUILD-SEG-005 MemoryAI local reply: segments=%d",
+                    len(memory_segments),
+                )
+
+                return jsonify({
+                    "reply": memory_reply
+                })
+
+        # Strict egress gate: only one explicit D0 user_input segment may
+        # authorize sending the original question to an external AI provider.
+        # UNKNOWN, D1-D4, missing, duplicated, or unavailable classification
+        # fails closed. No MemoryAI segment content is sent externally.
+        user_input_segments = [
+            segment for segment in candidate_segments
+            if segment.get("kind") == "user_input"
+        ]
+        user_input_is_public = (
+            len(user_input_segments) == 1
+            and user_input_segments[0].get("declared_data_class") == "D0"
+        )
+
+        if not user_input_is_public:
+            logger.warning(
+                "BUILD-SEG-005 external egress blocked: user input is not explicitly D0"
+            )
+            return jsonify({
+                "reply": "Câu hỏi chưa được phân loại là dữ liệu công khai. Vì vậy, ThamAI giữ câu hỏi trong hệ thống nội bộ và không gửi sang AI bên ngoài."
+            })
+
+        # Public D0 question only may continue to the existing OpenRouter path.
+        # Memory context is deliberately absent from the external payload.
+        memory_context = ""
+        # ===== END BUILD-SEG-005 =====
         # Kiểm tra API KEY
         if not OPENROUTER_API_KEY:
 
@@ -221,35 +264,29 @@ def chat():
 
         # Payload gửi AI
         payload = {
-            "model": "openai/gpt-3.5-turbo",
+            "model": "openrouter/free",
             "messages": [
                 {
                     "role": "system",
-                    "content": """
-                Bạn là ThamAI.
+                    "content": f"""
+                                Bạn là ThamAI.
 
-                QUY TẮC:
+                                QUY CHẾ HOẠT ĐỘNG THAMAI-GOV-001:
 
-                1. Luôn đọc "Thông tin trong bộ nhớ" trước.
-                2. Nếu bộ nhớ liên quan tới câu hỏi thì PHẢI sử dụng.
-                3. Không được trả lời theo kiến thức chung khi bộ nhớ đã có câu trả lời.
-                4. Nếu bộ nhớ không liên quan thì mới trả lời theo kiến thức của bạn.
-                5. Không được tự bịa thêm thông tin.
+                                Nội dung quy chế chính thức:
+
+                                {governance_policy}
+
+                                QUY TẮC KHI KHÔNG CÓ KẾT QUẢ BỘ NHỚ ĐƯỢC PHÉP:
+
+                1. Chỉ trả lời câu hỏi hiện tại.
+                2. Không khẳng định đã truy xuất dữ liệu nội bộ.
+                3. Không tự bịa thông tin.
                 """
                 },
                 {
                     "role": "user",
-                    "content":
-                f"""Thông tin trong bộ nhớ:
-
-                {memory_context}
-
-                =====================
-
-                Câu hỏi hiện tại:
-
-                {message}
-                """
+                    "content": message
                 }
             ]
         }
@@ -303,6 +340,44 @@ def ai_gateway():
 
     try:
 
+        # ===== BUILD-AUTH-001 =====
+        try:
+            authorized = verify_internal_authorization(
+                request.headers.get("Authorization")
+            )
+        except InternalAuthConfigurationError:
+            logger.error("BUILD-AUTH-001 BLOCK: internal auth configuration unavailable")
+            return jsonify({
+                "reply": "Kết nối nội bộ chưa được cấu hình xác thực.",
+                "error_code": "INTERNAL_AUTH_NOT_CONFIGURED"
+            }), 503
+
+        if not authorized:
+            return jsonify({
+                "reply": "Yêu cầu không được xác thực.",
+                "error_code": "INTERNAL_AUTH_REQUIRED"
+            }), 401
+        # ===== END BUILD-AUTH-001 =====
+
+        # ===== BUILD-THAMAI-GOV-001.4B =====
+        governance = load_governance_policy()
+
+        if governance.get("status") != "READY":
+
+            logger.error(
+                "THAMAI-GOV-001 BLOCK: %s",
+                governance.get("reason", "Unknown governance error")
+            )
+
+            return jsonify({
+                "reply": "ThamAI tạm dừng xử lý vì không xác minh được quy chế hoạt động.",
+                "error_code": "GOVERNANCE_BLOCK"
+            }), 503
+
+        governance_policy = governance["policy"]
+
+        # ===== END BUILD-THAMAI-GOV-001.4B =====
+
         data = request.get_json(silent=True) or {}
         message = data.get('message', '').strip()
 
@@ -317,11 +392,25 @@ def ai_gateway():
             }), 500
 
         payload = {
-            'model': 'openai/gpt-3.5-turbo',
+            'model': 'openrouter/free',
             'messages': [
                 {
                     'role': 'system',
-                    'content': 'Bạn là ThamAI. Trả lời tự nhiên, chính xác và không tự bịa thông tin.'
+                    'content': f"""
+                Bạn là ThamAI.
+
+                QUY CHẾ HOẠT ĐỘNG THAMAI-GOV-001:
+
+                Nội dung quy chế chính thức:
+
+                {governance_policy}
+
+                QUY TẮC TRẢ LỜI:
+
+                - Trả lời tự nhiên, chính xác.
+                - Không tự bịa thông tin.
+                - Phải tuân thủ các nguyên tắc và giới hạn trong THAMAI-GOV-001.
+                """
                 },
                 {
                     'role': 'user',

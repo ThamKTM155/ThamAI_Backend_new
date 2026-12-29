@@ -5,24 +5,37 @@
 
 def check_local_response(message):
 
-    text = message.lower().strip()
+    text = " ".join(message.lower().strip().split())
 
     greetings = [
         "xin chào",
         "chào",
         "hello",
-        "hi"
+        "hi",
+        "chào tham ai",
+        "xin chào tham ai",
+        "chào thamai",
+        "xin chào thamai",
+        "chào người bạn đồng hành",
+        "xin chào người bạn đồng hành",
+        "chào em",
+        "xin chào em",
+        "chào bạn",
+        "xin chào bạn",
+        "chào minh ai",
+        "xin chào minh ai",
+        "chào chú",
+        "xin chào chú"
     ]
 
     if text in greetings:
 
         return (
             "Xin chào! Tôi là ThamAI. "
-            "Rất vui được hỗ trợ anh."
+            "Rất vui được đồng hành và hỗ trợ chú."
         )
 
     return None
-
 
 def memory_first(message, memory_context):
 
@@ -42,8 +55,11 @@ def memory_first(message, memory_context):
         "memoryai",
         "thamai",
         "memoryai_projectos",
-        "thamai_projectos"
-    
+        "thamai_projectos",
+
+        "graph_rules",
+        "what is graph_rules?",
+        "graph_rules thuộc project nào?"
     ]
 
     if text in short_questions:
