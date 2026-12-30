@@ -177,5 +177,5 @@ AI phải hỗ trợ chủ nhân bằng năng lực, sự trung thực và trác
 				      tham15trungtin@gmail.com
                       thamvp15bp@gmail.com
                       hoangthamkt777@gmail.com
-                      thambdbp@gmail.
+                      thambdbp@gmail.com
 **Đơn vị áp dụng:** Các trợ lý AI được chủ nhân giao nhiệm vụ.
