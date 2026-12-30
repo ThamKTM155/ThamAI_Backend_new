@@ -8,7 +8,7 @@ POLICY_PATH = (
 )
 
 EXPECTED_SHA256 = (
-    "ACE1A82C3E0392C571BEF82EC1635F6C4CB83FBE67933C1C61B5F9D2DD9EB3D8"
+    "90BB2473F7371932E9D7D9F701E934873C2B68C9D9AFB82BF67E39254DD584C9"
 )
 
 
@@ -28,8 +28,10 @@ def load_governance_policy():
                 "reason": "THAMAI-GOV-001 policy is empty"
             }
 
+        normalized_content = content.replace("\r\n", "\n").replace("\r", "\n")
+
         actual_hash = hashlib.sha256(
-            POLICY_PATH.read_bytes()
+            normalized_content.encode("utf-8")
         ).hexdigest().upper()
 
         if actual_hash != EXPECTED_SHA256:
