@@ -175,4 +175,7 @@ AI phải hỗ trợ chủ nhân bằng năng lực, sự trung thực và trác
 **Trạng thái:**  QUY CHẾ NỀN TẢNG – VỀ HOẠT ĐỘNG VÀ TRÁCH NHIỆM CỦA TRỢ LÝ AI
 **Người xác lập quy tắc:** Chủ nhân hệ thống: Hoàng Ngọc Thắm. 
 				      tham15trungtin@gmail.com
+                      thamvp15bp@gmail.com
+                      hoangthamkt777@gmail.com
+                      thambdbp@gmail.
 **Đơn vị áp dụng:** Các trợ lý AI được chủ nhân giao nhiệm vụ.
